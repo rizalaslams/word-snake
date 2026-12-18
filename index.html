@@ -112,7 +112,7 @@
 
   /* control row: the inkwell orb + the pen-line waveform */
   .bench { display: flex; align-items: center; justify-content: center; gap: clamp(1rem, 4vw, 2rem); flex-wrap: wrap; margin: .4rem 0 1rem; }
-  polli-connect { font-size: .78rem; }
+  polli-connect { font-size: .78rem; display: inline-block; }
   .orb {
     width: 88px; height: 88px; border-radius: 50%; border: 1.5px solid var(--ink);
     background: var(--paper); color: var(--ink); cursor: pointer; font: inherit;
@@ -160,7 +160,7 @@
 </head>
 <body>
 <div class="sheet">
-  <div class="mark"><span><b>WORD SNAKE</b> · VOICE MEMORY</span><span>SPECIMEN NO. 22483</span></div>
+  <div class="mark"><span><b>WORD SNAKE</b> · VOICE MEMORY · SPECIMEN NO. 22483</span><polli-connect id="connect" budget="1" expiry="1" models="openai/gpt-realtime-2.1" label="Connect"></polli-connect></div>
 
   <div class="glyph" id="glyph">0</div>
   <div class="state" id="state">PRESS <b>PLAY</b> — THE SNAKE SPEAKS, YOU REPEAT</div>
@@ -170,7 +170,6 @@
   </div>
 
   <div class="bench">
-    <polli-connect id="connect" budget="1" expiry="1" models="openai/gpt-realtime-2.1" label="Connect Pollinations"></polli-connect>
     <button type="button" id="talk" class="orb" disabled><span id="orb-label">Play</span></button>
     <svg class="pen" id="pen" viewBox="0 0 220 44" preserveAspectRatio="none" aria-hidden="true">
       <polyline id="trace" points="0,22 220,22"/>
