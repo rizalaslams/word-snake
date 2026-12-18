@@ -163,7 +163,7 @@ history.replaceState(null, "", location.pathname + location.search);
 
 /* ── game state ── */
 let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
-let raf = 0, gameOver = false;
+let raf = 0, gameOver = false, slotRound = 0;
 
 function b64ToI16(b64) {
   const bin = atob(b64);
@@ -295,6 +295,16 @@ async function play() {
   current.on("response.created", () => {
     if (session !== current) return;
     schedulePcm();
+    // fallback verdict: if the answer was transcribed but the chips are
+    // still anonymous, color them by the game master's own verdict text.
+    if (answerIn) {
+      const chips = $("words").children;
+      const unanswered = Array.from(chips).every((c) => c.textContent === "?");
+      if (chips.length && unanswered) {
+        const won = !/game over/i.test(replyRaw);
+        for (const c of chips) c.classList.add(won ? "ok" : "no");
+      }
+    }
     reply = line("gm"); replyRaw = ""; answerIn = false;
     setState("playing");
   });
@@ -303,10 +313,11 @@ async function play() {
     replyRaw += e.delta;
     renderReply();
     const m = replyRaw.match(/round (\d+)/i);
-    if (m) {
-      setRound(+m[1]);
-      slots(+m[1]);                    // secret slots: count is public, words are not
-      $("banner").textContent = `Round ${m[1]}`;
+    if (m && +m[1] !== slotRound) {    // re-render only when the round changes,
+      slotRound = +m[1];               // so the verdict colors survive the judgment
+      setRound(slotRound);
+      slots(slotRound);
+      $("banner").textContent = `Round ${slotRound}`;
     }
     if (/game over/i.test(replyRaw)) {
       if (!gameOver) { // the deltas keep streaming after the phrase — build the card ONCE
