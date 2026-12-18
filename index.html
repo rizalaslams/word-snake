@@ -230,7 +230,10 @@ async function play() {
   reply = null; replyRaw = ""; answerIn = false;
   best = +(localStorage.getItem("ws-best") || 0);
   $("best").textContent = best; $("round").textContent = 0; $("words").innerHTML = ""; $("banner").textContent = "";
-  ctx = new AudioContext({ sampleRate: 24000 }); // PCM16 at 24 kHz both ways
+  // Device-default context rate: forcing 24 kHz breaks on some remote-audio
+  // devices (RDP). Playback buffers are still built at 24 kHz — Chrome
+  // resamples buffers to the context rate automatically.
+  ctx = new AudioContext();
   const out = ctx.createMediaStreamDestination();
   $("speaker").srcObject = out.stream;
   const playing = new Set();
@@ -337,9 +340,12 @@ async function play() {
 
   // shortcut: ScriptProcessorNode is deprecated but needs no worklet file; use an AudioWorklet in an app.
   const tap = ctx.createScriptProcessor(4096, 1, 1);
+  const RATIO = Math.max(1, Math.round(ctx.sampleRate / 24000));
   tap.onaudioprocess = (e) => {
     if (session !== current) return; // stopped; stop() also ends the mic
-    current.send({ type: "input_audio_buffer.append", audio: P.pcm16ToBase64(e.inputBuffer.getChannelData(0)) });
+    const full = e.inputBuffer.getChannelData(0);
+    const pcm = RATIO === 1 ? full : full.filter((_, i) => i % RATIO === 0); // decimate to 24 kHz
+    current.send({ type: "input_audio_buffer.append", audio: P.pcm16ToBase64(pcm) });
   };
   source.connect(tap);
   tap.connect(ctx.destination); // outputs silence; keeps the processor running
