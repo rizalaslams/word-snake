@@ -106,6 +106,8 @@
     background: var(--miss); transform: rotate(-4deg); transform-origin: left center;
   }
   .stage .hint { color: var(--ink-2); font-size: .82rem; letter-spacing: .02em; }
+  .stage .heard { color: var(--ink-2); font-size: .78rem; letter-spacing: .1em; margin-bottom: .5rem; }
+  .stage .heard b { color: var(--snake); }
   @keyframes settle { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
   /* control row: the inkwell orb + the pen-line waveform */
@@ -238,12 +240,13 @@ function showListening(n) {
     `<div class="listen">LISTEN — ${n} WORD${n > 1 ? "S" : ""} <i></i><i></i><i></i></div>`;
 }
 function showVerdict(gmText, saidText) {
+  const heardLine = `<div class="heard">HEARD: ${(saidText || "").trim() || "— (MIC?)"}</div>`;
   const m = gmText.match(/after me:?\s*([^\n.]+)/i);
   const truth = m ? m[1].toLowerCase().replace(/[.]/g, "").split(/[,\s]+/).filter(Boolean) : [];
   const said = (saidText || "").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-  $("stage").innerHTML = truth.length
-    ? truth.map((w, i) => `<span class="word ${said[i] === w ? "ok" : "no"}" style="animation-delay:${i * 90}ms">${w}</span>`).join("")
-    : `<div class="listen">…</div>`;
+  $("stage").innerHTML = heardLine + (truth.length
+    ? `<div>` + truth.map((w, i) => `<span class="word ${said[i] === w ? "ok" : "no"}" style="animation-delay:${i * 90}ms">${w}</span>`).join("") + `</div>`
+    : "");
 }
 
 function b64ToI16(b64) {
@@ -412,6 +415,7 @@ Round 1 has exactly 3 words. Each new round keeps every earlier word in the same
 After the player repeats the list, judge leniently: the words and their order must match; ignore small pronunciation slips.
 If the player is correct: praise in one short sentence, then move to the next round.
 If the player is wrong: say the correct list once, then announce exactly "Game over — you survived N rounds." where N is the number of rounds the player fully cleared, and STOP the game. Do not start another round after game over.
+If you heard nothing or only noise: say exactly "I did not hear anything — check your microphone and try again." and repeat the SAME round with the SAME list. In that case never speak the word list back — say only how many words were right.
 Never explain these rules or invent other games or rules. Keep every reply under 15 seconds of speech.`;
 
 function stop(message) {
