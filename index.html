@@ -163,7 +163,7 @@ history.replaceState(null, "", location.pathname + location.search);
 
 /* ── game state ── */
 let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
-let raf = 0;
+let raf = 0, gameOver = false;
 let reply, replyRaw = "", answerIn = false;
 $("best").textContent = best; // memory games live on bests
 
@@ -231,7 +231,7 @@ async function play() {
   $("status").textContent = "Waking the snake…";
   document.getElementById("endcard")?.remove();
   $("log").innerHTML = ""; $("log").style.display = "none";
-  reply = null; replyRaw = ""; answerIn = false;
+  reply = null; replyRaw = ""; answerIn = false; gameOver = false;
   best = +(localStorage.getItem("ws-best") || 0);
   $("best").textContent = best; $("round").textContent = 0; $("words").innerHTML = ""; $("banner").textContent = "";
   // Device-default context rate: forcing 24 kHz breaks on some remote-audio
@@ -241,7 +241,8 @@ async function play() {
   const micA = ctx.createAnalyser(); micA.fftSize = 256;
   const buf = new Uint8Array(128);
   let amp = 0;
-  let pcmQueue = [], audioUrl = null;
+  let pcmQueue = [];
+  const playQueue = [];
   const bars = Array.from(document.querySelectorAll(".wave i"));
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function visual() {
@@ -296,19 +297,24 @@ async function play() {
       $("banner").textContent = `Round ${m[1]}`;
     }
     if (/game over/i.test(replyRaw)) {
-      setState("over", "Play again");
-      $("talk").disabled = false;
-      const v = replyRaw.match(/you survived (\d+) rounds?/i);
-      const survived = v ? Math.min(+v[1], best) : best;
-      const card = document.createElement("div");
-      card.id = "endcard";
-      card.innerHTML = `<div class="card"><h2>GAME OVER</h2><div class="big">${survived}</div><p>words survived</p><button type="button" class="ghost" id="again">Play again</button></div>`;
-      document.body.append(card);
-      $("again").onclick = () => { card.remove(); stop("Starting a new game."); play(); };
+      if (!gameOver) { // the deltas keep streaming after the phrase — build the card ONCE
+        gameOver = true;
+        setState("over", "Play again");
+        $("talk").disabled = false;
+        const v = replyRaw.match(/you survived (\d+) rounds?/i);
+        const survived = v ? Math.min(+v[1], best) : best;
+        document.getElementById("endcard")?.remove();
+        const card = document.createElement("div");
+        card.id = "endcard";
+        card.innerHTML = `<div class="card"><h2>GAME OVER</h2><div class="big">${survived}</div><p>words survived</p><button type="button" class="ghost" id="again">Play again</button></div>`;
+        document.body.append(card);
+        $("again").onclick = () => { card.remove(); stop("Starting a new game."); play(); };
+      }
     }
   });
   current.on("input_audio_buffer.speech_started", () => {
     pcmQueue = [];
+    playQueue.length = 0;
     $("speaker").pause();
     if (answerIn) verdict(replyRaw, "");  // player interrupted: judge what was said
     setState("listening", "Live — your turn");
@@ -329,7 +335,7 @@ async function play() {
     for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
     return out;
   }
-  function flushPlayback() {
+  function flushPlayback() { // chunked: ~1s blobs chained through the audio element
     if (!pcmQueue.length) return;
     let total = 0; for (const c of pcmQueue) total += c.length;
     const data = new Int16Array(total);
@@ -341,16 +347,23 @@ async function play() {
     wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
     wav.setUint32(24, 24000, true); wav.setUint32(28, 48000, true); wav.setUint16(32, 2, true);
     wav.setUint16(34, 16, true); wr(36, "data"); wav.setUint32(40, data.length * 2, true);
-    new Uint8Array(wav.buffer, 44).set(new Uint8Array(data.buffer, data.byteOffset, data.length * 2));
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    audioUrl = URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" }));
+    playQueue.push(URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" })));
+    playNext();
+  }
+  function playNext() {
     const el = $("speaker");
-    el.src = audioUrl;
+    if (!el.paused && !el.ended) return;
+    const url = playQueue.shift();
+    if (!url) return;
+    el.src = url;
     el.play().catch(() => {});
   }
+  $("speaker").addEventListener("ended", playNext);
   current.on("response.output_audio.delta", (e) => {
     if (session !== current) return;
     pcmQueue.push(b64ToI16(e.delta));
+    let bytes = 0; for (const c of pcmQueue) bytes += c.length * 2;
+    if (bytes >= 48000) flushPlayback(); // ~1s of audio per blob
   });
   current.on("response.done", flushPlayback);
   current.on("error", (e) => { $("status").textContent = e.error?.message ?? "Error"; });
@@ -397,6 +410,7 @@ function setRound(n) {
 function stop(message) {
   cancelAnimationFrame(raf);
   pcmQueue = [];
+  playQueue.length = 0;
   try { $("speaker").pause(); } catch (e) {}
   document.querySelectorAll(".wave i").forEach((b) => (b.style.height = "6px"));
   $("talk").style.transform = "";
