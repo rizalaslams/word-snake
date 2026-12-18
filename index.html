@@ -270,7 +270,6 @@ async function play() {
       b.style.height = `${5 + amp * (18 + 8 * Math.sin(i * 1.7 + performance.now() / 300))}px`;
     });
   }
-  let playAt = 0;
   let source;
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
