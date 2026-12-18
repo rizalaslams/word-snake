@@ -56,7 +56,8 @@
   @media (prefers-reduced-motion: reduce) { .orb::before, .orb::after, .wave i, #words span.flip { animation: none !important; } }
 
   /* ── waveform ── */
-  .wave { display: flex; gap: 4px; align-items: flex-end; height: 26px; margin: .5rem auto .9rem; width: min(240px, 80%); justify-content: center; }
+  .wave { display: none; gap: 4px; align-items: flex-end; height: 26px; margin: .5rem auto .9rem; width: min(240px, 80%); justify-content: center; }
+  body.listening .wave, body.playing .wave { display: flex; }
   .wave i { width: 4px; border-radius: 2px; background: linear-gradient(180deg, var(--acc), var(--acc2)); height: 6px; opacity: .35; }
   body.playing .wave i, body.listening .wave i { opacity: 1; animation: wave 1s ease-in-out infinite; }
   .wave i:nth-child(2n) { animation-delay: .15s; } .wave i:nth-child(3n) { animation-delay: .3s; }
