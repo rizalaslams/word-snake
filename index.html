@@ -235,18 +235,14 @@ async function play() {
   // resamples buffers to the context rate automatically.
   ctx = new AudioContext();
   const micA = ctx.createAnalyser(); micA.fftSize = 256;
-  const out = ctx.createMediaStreamDestination();
-  $("speaker").srcObject = out.stream;
-  let pcmQueue = [], audioUrl = null;
-  const micA = ctx.createAnalyser(); micA.fftSize = 256;
   const buf = new Uint8Array(128);
   let amp = 0;
+  let pcmQueue = [], audioUrl = null;
   const bars = Array.from(document.querySelectorAll(".wave i"));
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function visual() {
     raf = requestAnimationFrame(visual);
-    const a = document.body.classList.contains("playing") ? outA : micA;
-    a.getByteFrequencyData(buf);
+    micA.getByteFrequencyData(buf); // only the mic feeds the analyser now
     let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     amp = amp * 0.8 + Math.min(1, Math.sqrt(sum / buf.length) / 64) * 0.2; // one smoothed amplitude…
     if (reduced) return;
