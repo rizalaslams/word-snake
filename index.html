@@ -50,7 +50,21 @@
   body.playing  .orb { box-shadow: 0 0 60px rgba(126,217,87,.55), inset 0 -8px 22px rgba(0,0,0,.25); }
   body.over     .orb { background: radial-gradient(circle at 32% 28%, #ffd9d4 0%, var(--bad) 45%, #8f2b22 100%); box-shadow: 0 0 40px rgba(255,107,94,.4); }
   @keyframes halo { 0% { opacity: .8; transform: scale(1); } 100% { opacity: 0; transform: scale(1.45); } }
-  @media (prefers-reduced-motion: reduce) { .orb::before, .orb::after, .wave i { animation: none !important; } }
+  .orb:focus-visible, .ghost:focus-visible { outline: 3px solid var(--acc2); outline-offset: 3px; }
+  #words span.flip { animation: flip .5s ease both; }
+  @keyframes flip { 0% { transform: rotateX(90deg); opacity: .2; } 100% { transform: rotateX(0); opacity: 1; } }
+  #endcard {
+    position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
+    background: rgba(7,17,11,.86); backdrop-filter: blur(8px);
+  }
+  #endcard .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 20px;
+    padding: 1.6rem 2.2rem; text-align: center; animation: flip .45s ease both;
+  }
+  #endcard h2 { font-family: "Space Grotesk", sans-serif; color: var(--bad); margin: .2rem 0 .4rem; font-size: 1.6rem; }
+  #endcard .big { font-family: "Space Grotesk", sans-serif; font-size: 2.6rem; color: var(--acc); }
+  #endcard p { color: var(--dim); margin: .3rem 0 1rem; }
+  @media (prefers-reduced-motion: reduce) { .orb::before, .orb::after, .wave i, #words span.flip, #endcard .card { animation: none !important; } }
 
   /* ── waveform ── */
   .wave { display: flex; gap: 4px; align-items: flex-end; height: 26px; margin: .5rem auto .9rem; width: min(240px, 80%); justify-content: center; }
@@ -191,8 +205,10 @@ function verdict(gmText, saidText) {
   truth.forEach((w, i) => {
     const c = chips[i];
     if (!c) return;
-    c.textContent = w;             // reveal as feedback, word by word
-    c.classList.add(said[i] === w ? "ok" : "no");
+    setTimeout(() => { // flip, then reveal — one tile at a time
+      c.textContent = w;
+      c.classList.add("flip", said[i] === w ? "ok" : "no");
+    }, 260 + i * 180);
   });
 }
 
@@ -206,6 +222,7 @@ $("talk").onclick = () => { apiKey ? play() : beginAuth(); };
 async function play() {
   $("talk").disabled = true;
   $("status").textContent = "Waking the snake…";
+  document.getElementById("endcard")?.remove();
   $("log").innerHTML = ""; $("log").style.display = "none";
   reply = null; replyRaw = ""; answerIn = false;
   best = +(localStorage.getItem("ws-best") || 0);
@@ -214,11 +231,31 @@ async function play() {
   const out = ctx.createMediaStreamDestination();
   $("speaker").srcObject = out.stream;
   const playing = new Set();
+  const micA = ctx.createAnalyser(); micA.fftSize = 256;
+  const outA = ctx.createAnalyser(); outA.fftSize = 256;
+  const buf = new Uint8Array(128);
+  let amp = 0, raf = 0;
+  const bars = Array.from(document.querySelectorAll(".wave i"));
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function visual() {
+    raf = requestAnimationFrame(visual);
+    const a = document.body.classList.contains("playing") ? outA : micA;
+    a.getByteFrequencyData(buf);
+    let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    amp = amp * 0.8 + Math.min(1, Math.sqrt(sum / buf.length) / 64) * 0.2; // one smoothed amplitude…
+    if (reduced) return;
+    const orb = $("talk");
+    orb.style.transform = `scale(${1 + amp * 0.12})`; // …drives the orb scale…
+    bars.forEach((b, i) => { // …and the waveform bars
+      b.style.height = `${5 + amp * (18 + 8 * Math.sin(i * 1.7 + performance.now() / 300))}px`;
+    });
+  }
   let playAt = 0;
   let source;
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     source = ctx.createMediaStreamSource(mic);
+    source.connect(micA);
     session = await P.connectRealtime({
       apiKey,
       model: MODEL,
@@ -233,6 +270,7 @@ async function play() {
   $("status").textContent = "Listening… the snake speaks Round 1 in a moment.";
   $("controls").hidden = false;
   $("stop").disabled = false;
+  cancelAnimationFrame(raf); visual();
 
   current.on("response.created", () => {
     reply = line("gm"); replyRaw = ""; answerIn = false;
@@ -249,10 +287,14 @@ async function play() {
     }
     if (/game over/i.test(replyRaw)) {
       setState("over", "Play again");
-      $("status").textContent = "Game over — press the orb for a new snake.";
       $("talk").disabled = false;
       const v = replyRaw.match(/you survived (\d+) rounds?/i);
-      if (v) { best = Math.max(best, +v[1]); localStorage.setItem("ws-best", best); $("best").textContent = best; }
+      const survived = v ? Math.min(+v[1], best) : best;
+      const card = document.createElement("div");
+      card.id = "endcard";
+      card.innerHTML = `<div class="card"><h2>GAME OVER</h2><div class="big">${survived}</div><p>words survived</p><button type="button" class="ghost" id="again">Play again</button></div>`;
+      document.body.append(card);
+      $("again").onclick = () => { card.remove(); play(); };
     }
   });
   current.on("input_audio_buffer.speech_started", () => {
@@ -275,6 +317,7 @@ async function play() {
     const node = ctx.createBufferSource();
     node.buffer = buffer;
     node.connect(out);
+    if (!out.__wired) { out.connect(outA); out.__wired = true; }
     node.onended = () => playing.delete(node);
     playing.add(node);
     playAt = Math.max(playAt, ctx.currentTime);
@@ -320,6 +363,9 @@ function setRound(n) {
 }
 
 function stop(message) {
+  cancelAnimationFrame(raf);
+  document.querySelectorAll(".wave i").forEach((b) => (b.style.height = "6px"));
+  $("talk").style.transform = "";
   session?.close();
   for (const track of mic?.getTracks() ?? []) track.stop();
   ctx?.close();
