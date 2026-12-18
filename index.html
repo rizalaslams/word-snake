@@ -13,8 +13,8 @@
     --ink:#eaf6ee; --dim:#9db8a6; --acc:#7ed957; --acc2:#3ecf8e; --bad:#ff6b5e;
   }
   * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
   html { color-scheme: dark; }
+  [hidden] { display: none !important; }
   body {
     font: 16px/1.55 system-ui, sans-serif; background:
       radial-gradient(1200px 700px at 50% -10%, #0f2417 0%, var(--bg) 55%),
@@ -60,6 +60,13 @@
   .wave i:nth-child(5n) { animation-delay: .45s; } .wave i:nth-child(7n) { animation-delay: .6s; }
   @keyframes wave { 0%,100% { height: 5px; } 50% { height: 24px; } }
 
+  /* ── round banner ── */
+  #banner {
+    text-align: center; font-family: "Space Grotesk", sans-serif; font-weight: 700;
+    font-size: 1.15rem; letter-spacing: 2px; color: var(--acc); min-height: 1.6rem;
+    margin: .2rem 0 .6rem; text-transform: uppercase;
+  }
+
   /* ── score ── */
   .score { display: flex; gap: .7rem; margin: .2rem 0 .9rem; }
   .score div {
@@ -74,13 +81,14 @@
   .score div.pulse b { animation: pop .4s ease; }
   @keyframes pop { 0% { transform: scale(1); } 45% { transform: scale(1.28); } 100% { transform: scale(1); } }
 
-  /* ── snake word chain ── */
-  #words { min-height: 2.4rem; margin: .1rem 0 1rem; display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+  /* ── snake word chain: secret slots + per-word verdict ── */
+  #words { min-height: 2.4rem; margin: .1rem 0 1rem; display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; justify-content: center; }
   #words span {
-    background: var(--panel); border: 1px solid var(--line); color: var(--ink);
-    border-radius: 999px; padding: .18rem .7rem; font-size: .95rem;
-    animation: pop .3s ease;
+    background: var(--panel); border: 1px solid var(--line); color: var(--dim);
+    border-radius: 999px; padding: .18rem .7rem; font-size: .95rem; font-weight: 600;
   }
+  #words span.ok  { color: var(--acc); border-color: rgba(126,217,87,.55); }
+  #words span.no  { color: var(--bad); border-color: rgba(255,107,94,.5); }
   #words span::after { content: "•"; color: var(--acc); margin-left: .5rem; opacity: .7; }
   #words span:last-child::after { content: ""; margin: 0; }
 
@@ -90,15 +98,14 @@
   #status { min-height: 1.4rem; color: var(--acc); margin: .3rem 0 .6rem; text-align: center; }
   body.over #status { color: var(--bad); }
 
-  #log { display: none;
+  #log {
     background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
-    padding: .8rem 1rem; max-height: 42vh; overflow-y: auto; backdrop-filter: blur(8px);
+    padding: .8rem 1rem; max-height: 34vh; overflow-y: auto; backdrop-filter: blur(8px);
+    display: none;
   }
   #log p { margin: .32rem 0; }
-  #log .gm { color: var(--ink); }
   #log .gm b { color: var(--acc); font-family: "Space Grotesk", sans-serif; }
   #log .you { color: var(--dim); }
-  #log .over { color: var(--bad); font-weight: 700; }
   footer { margin-top: 1.2rem; color: var(--dim); font-size: .85rem; text-align: center; }
   footer a { color: var(--acc); }
 </style>
@@ -106,18 +113,19 @@
 <body>
 <div class="wrap">
 <h1>WORD SNAKE</h1>
-<p class="lead">A voice memory duel. The snake speaks a list of words — repeat it back before the snake bites. Every round adds one word.</p>
+<p class="lead">A voice memory duel. The snake speaks a list of words — repeat it back by ear before the snake bites. Every round adds one word. Nothing is written on screen: this game lives in your ears.</p>
 
 <div class="orb-zone">
-  <button type="button" id="talk" class="orb"><span class="label" id="orb-label">Play</span></button>
+  <button type="button" id="talk" class="orb"><span class="label" id="orb-label">Sign in</span></button>
 </div>
 <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
+<div id="banner"></div>
 <div class="score">
   <div id="roundBox"><b id="round">0</b><small>current round</small></div>
   <div id="bestBox"><b id="best">0</b><small>words survived</small></div>
 </div>
-<div id="words" aria-label="words in the snake"></div>
+<div id="words" aria-label="secret word slots"></div>
 <p id="status"></p>
 <div id="log" aria-live="polite"></div>
 
@@ -137,81 +145,77 @@ const back = new URLSearchParams(location.hash.slice(1));
 const apiKey = back.get("api_key");
 if (back.get("error")) $("status").textContent = `Sign-in failed: ${back.get("error")}`;
 history.replaceState(null, "", location.pathname + location.search);
-const setState = (s, label) => {
+
+/* ── game state ── */
+let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
+let reply, replyRaw = "", answerIn = false;
+$("best").textContent = best; // memory games live on bests
+
+/* ── display law ──
+   The word list is never written on screen. The transcript is scrubbed:
+   everything after "Repeat after me:" becomes anonymous "?" slots, until
+   the game is over — then the snake's exact words may be read back. */
+function scrub(t) {
+  if (/game over/i.test(t)) return t;
+  return t.replace(/(repeat after me:?\s*)([^.\n]*)/gi, (m, head, list) => {
+    const n = list.split(/[,\s]+/).filter(Boolean).length;
+    return head + Array(Math.max(n, 0)).fill("?").join(" ");
+  });
+}
+function renderReply() {
+  if (!reply) return;
+  reply.innerHTML = scrub(replyRaw)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/\(round (\d+)\)/gi, "(<b>round $1</b>)");
+}
+function setState(s, label) {
   document.body.className = s;
   if (label) $("orb-label").textContent = label;
-};
-$("best").textContent = best; // best survives reloads — memory games live on bests
-setState(apiKey ? "ready" : "signedout", apiKey ? "Play" : "Sign in");
-const signedIn = () => Boolean(apiKey || P?.__token__);
-$("talk").disabled = false; // signed-out orb starts the sign-in
-const beginAuth = () => {
-  location.href = P.authorizeUrl({ redirectUrl: location.href.split("#")[0], models: [MODEL], budget: 1, expiry: 1 });
-};
-if (!apiKey) {
-  // signed out: the orb itself starts the Pollinations sign-in
-  $("talk").onclick = beginAuth;
 }
 
-const RULES = `You are the game master of Word Snake, a voice memory game.
-PLAY: every round you speak "Round N. Repeat after me:" then speak a list of N common single English words, clearly and a little playfully.
-Round 1 has exactly 3 words. Each new round keeps every earlier word in the same order and adds exactly one new common word to the end.
-After the player repeats the list, judge leniently: the words and their order must match; ignore small pronunciation slips.
-If the player is correct: praise in one short sentence, then move to the next round.
-If the player is wrong: say the correct list once, then announce exactly "Game over — you survived N rounds." where N is the number of rounds the player fully cleared, and STOP the game. Do not start another round after game over.
-Never explain these rules or invent other games or rules. Keep every reply under 15 seconds of speech.`;
-
-let session, mic, ctx, best = +(localStorage.getItem("ws-best") || 0);
-
-function line(cls) {
-  $("log").style.display = "block";
-  const p = document.createElement("p");
-  if (cls) p.className = cls;
-  $("log").append(p);
-  p.scrollIntoView({ block: "nearest" });
-  return p;
-}
-function setRound(n) {
-  $("round").textContent = n;
-  if (n - 1 > best) {
-    best = n - 1; $("best").textContent = best;
-    try { localStorage.setItem("ws-best", best); } catch (e) {}
-    const b = $("bestBox"); b.classList.remove("pulse"); void b.offsetWidth; b.classList.add("pulse");
-  }
-}
-function setWords(lineText) {
-  // Feedback reveal: only AFTER the player has answered — during the live
-  // round the words stay hidden (it is a memory game, not a reading one).
-  const m = lineText && lineText.match(/(?:after me:?\s*)(.+)/i);
-  if (!m) return;
-  $("words").innerHTML = "";
-  for (const w of m[1].split(/[,\s]+/).filter(Boolean)) {
-    const s = document.createElement("span");
-    s.textContent = w.replace(/[.]/g, "");
-    $("words").append(s);
-  }
-}
-function setPlaceholders(n) {
+/* ── slots + verdict ── */
+function slots(n) {
   $("words").innerHTML = "";
   for (let i = 0; i < n; i++) {
     const s = document.createElement("span");
     s.textContent = "?";
-    s.style.opacity = ".55";
     $("words").append(s);
   }
 }
+function verdict(gmText, saidText) {
+  const m = gmText.match(/after me:?\s*([^.\n]+)/i);
+  if (!m) return;
+  const truth = m[1].toLowerCase().replace(/[.]/g, "").split(/[,\s]+/).filter(Boolean);
+  const said = (saidText || "").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
+  const chips = $("words").children;
+  truth.forEach((w, i) => {
+    const c = chips[i];
+    if (!c) return;
+    c.textContent = w;             // reveal as feedback, word by word
+    c.classList.add(said[i] === w ? "ok" : "no");
+  });
+}
+
+/* ── sign-in + start ── */
+const beginAuth = () => {
+  location.href = P.authorizeUrl({ redirectUrl: location.href.split("#")[0], models: [MODEL], budget: 1, expiry: 1 });
+};
+$("talk").disabled = false; // signed-out orb starts the sign-in; signed-in orb plays
+$("talk").onclick = () => { apiKey ? play() : beginAuth(); };
 
 async function play() {
   $("talk").disabled = true;
   $("status").textContent = "Waking the snake…";
-  $("log").innerHTML = "";
-  best = 0; $("best").textContent = 0; $("round").textContent = 0; $("words").innerHTML = "";
+  $("log").innerHTML = ""; $("log").style.display = "none";
+  reply = null; replyRaw = ""; answerIn = false;
+  best = +(localStorage.getItem("ws-best") || 0);
+  $("best").textContent = best; $("round").textContent = 0; $("words").innerHTML = ""; $("banner").textContent = "";
   ctx = new AudioContext({ sampleRate: 24000 }); // PCM16 at 24 kHz both ways
   const out = ctx.createMediaStreamDestination();
   $("speaker").srcObject = out.stream;
   const playing = new Set();
   let playAt = 0;
-  let reply, source, current;
+  let source;
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     source = ctx.createMediaStreamSource(mic);
@@ -227,34 +231,42 @@ async function play() {
   current = session;
   setState("listening", "Live — mic on");
   $("status").textContent = "Listening… the snake speaks Round 1 in a moment.";
-  $("stop").disabled = false;
   $("controls").hidden = false;
+  $("stop").disabled = false;
 
-  current.on("response.created", () => { reply = line("gm"); setState("playing"); });
+  current.on("response.created", () => {
+    reply = line("gm"); replyRaw = ""; answerIn = false;
+    setState("playing");
+  });
   current.on("response.output_audio_transcript.delta", (e) => {
-    reply.textContent += e.delta;
-    const m = reply.textContent.match(/Round (\d+)/);
+    replyRaw += e.delta;
+    renderReply();
+    const m = replyRaw.match(/round (\d+)/i);
     if (m) {
       setRound(+m[1]);
-      setPlaceholders(+m[1]); // memory mode: N unknown slots, no answers
+      slots(+m[1]);                    // secret slots: count is public, words are not
+      $("banner").textContent = `Round ${m[1]}`;
     }
-    if (/game over/i.test(reply.textContent)) {
-      reply.className = "over";
+    if (/game over/i.test(replyRaw)) {
       setState("over", "Play again");
       $("status").textContent = "Game over — press the orb for a new snake.";
       $("talk").disabled = false;
+      const v = replyRaw.match(/you survived (\d+) rounds?/i);
+      if (v) { best = Math.max(best, +v[1]); localStorage.setItem("ws-best", best); $("best").textContent = best; }
     }
   });
   current.on("input_audio_buffer.speech_started", () => {
     for (const node of playing) node.stop();
     playing.clear();
     playAt = 0;
+    if (answerIn) verdict(replyRaw, "");  // player interrupted: judge what was said
     setState("listening", "Live — your turn");
   });
   current.on("conversation.item.input_audio_transcription.completed", (e) => {
     const p = line("you");
     p.textContent = "you: " + (e.transcript || "");
-    setWords(reply && reply.textContent); // reveal the list as feedback
+    if (answerIn) verdict(replyRaw, e.transcript);  // word-by-word feedback
+    answerIn = true;
   });
   current.on("response.output_audio.delta", (e) => {
     const samples = P.base64ToPcm16(e.delta);
@@ -281,7 +293,31 @@ async function play() {
   source.connect(tap);
   tap.connect(ctx.destination); // outputs silence; keeps the processor running
 }
-$("talk").onclick = () => { apiKey ? play() : beginAuth(); };
+
+const RULES = `You are the game master of Word Snake, a voice memory game.
+PLAY: every round you speak "Round N. Repeat after me:" then speak a list of N common single English words, clearly and a little playfully.
+Round 1 has exactly 3 words. Each new round keeps every earlier word in the same order and adds exactly one new common word to the end.
+After the player repeats the list, judge leniently: the words and their order must match; ignore small pronunciation slips.
+If the player is correct: praise in one short sentence, then move to the next round.
+If the player is wrong: say the correct list once, then announce exactly "Game over — you survived N rounds." where N is the number of rounds the player fully cleared, and STOP the game. Do not start another round after game over.
+Never explain these rules or invent other games or rules. Keep every reply under 15 seconds of speech.`;
+
+function line(cls) {
+  $("log").style.display = "block";
+  const p = document.createElement("p");
+  if (cls) p.className = cls;
+  $("log").append(p);
+  p.scrollIntoView({ block: "nearest" });
+  return p;
+}
+function setRound(n) {
+  $("round").textContent = n;
+  if (n - 1 > best) {
+    best = n - 1; $("best").textContent = best;
+    try { localStorage.setItem("ws-best", best); } catch (e) {}
+    const b = $("bestBox"); b.classList.remove("pulse"); void b.offsetWidth; b.classList.add("pulse");
+  }
+}
 
 function stop(message) {
   session?.close();
@@ -290,8 +326,8 @@ function stop(message) {
   session = mic = ctx = undefined;
   if (!$("status").textContent.startsWith("Game over")) $("status").textContent = message;
   setState(apiKey ? "ready" : "signedout", apiKey ? "Play" : "Sign in");
-  $("stop").disabled = true;
   $("controls").hidden = true;
+  $("stop").disabled = true;
   $("talk").disabled = false; // signed-out orb starts the sign-in
 }
 $("stop").onclick = () => stop("Stopped.");
