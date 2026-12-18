@@ -53,17 +53,6 @@
   .orb:focus-visible, .ghost:focus-visible { outline: 3px solid var(--acc2); outline-offset: 3px; }
   #words span.flip { animation: flip .5s ease both; }
   @keyframes flip { 0% { transform: rotateX(90deg); opacity: .2; } 100% { transform: rotateX(0); opacity: 1; } }
-  #endcard {
-    position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
-    background: rgba(7,17,11,.86); backdrop-filter: blur(8px);
-  }
-  #endcard .card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 20px;
-    padding: 1.6rem 2.2rem; text-align: center; animation: flip .45s ease both;
-  }
-  #endcard h2 { font-family: "Space Grotesk", sans-serif; color: var(--bad); margin: .2rem 0 .4rem; font-size: 1.6rem; }
-  #endcard .big { font-family: "Space Grotesk", sans-serif; font-size: 2.6rem; color: var(--acc); }
-  #endcard p { color: var(--dim); margin: .3rem 0 1rem; }
   @media (prefers-reduced-motion: reduce) { .orb::before, .orb::after, .wave i, #words span.flip, #endcard .card { animation: none !important; } }
 
   /* ── waveform ── */
@@ -243,7 +232,6 @@ async function play() {
   playAt = 0;
   $("talk").disabled = true;
   $("status").textContent = "Waking the snake…";
-  document.getElementById("endcard")?.remove();
   $("log").innerHTML = ""; $("log").style.display = "none";
   reply = null; replyRaw = ""; answerIn = false; gameOver = false;
   best = +(localStorage.getItem("ws-best") || 0);
@@ -320,18 +308,10 @@ async function play() {
       $("banner").textContent = `Round ${slotRound}`;
     }
     if (/game over/i.test(replyRaw)) {
-      if (!gameOver) { // the deltas keep streaming after the phrase — build the card ONCE
+      if (!gameOver) { // the deltas keep streaming after the phrase — flip the state once
         gameOver = true;
         setState("over", "Play again");
         $("talk").disabled = false;
-        const v = replyRaw.match(/you survived (\d+) rounds?/i);
-        const survived = v ? Math.min(+v[1], best) : best;
-        document.getElementById("endcard")?.remove();
-        const card = document.createElement("div");
-        card.id = "endcard";
-        card.innerHTML = `<div class="card"><h2>GAME OVER</h2><div class="big">${survived}</div><p>words survived</p><button type="button" class="ghost" id="again">Play again</button></div>`;
-        document.body.append(card);
-        $("again").onclick = () => { card.remove(); stop("Starting a new game."); play(); };
       }
     }
   });
