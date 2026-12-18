@@ -233,7 +233,6 @@ async function play() {
   session?.close();                                   // a restart must not inherit
   for (const track of mic?.getTracks() ?? []) track.stop(); // the previous session,
   try { ctx?.close(); } catch (e) {}                  // its mic or its context
-  ctx.resume().catch(() => {});
   cancelAnimationFrame(raf);
   pcmChunks.length = 0; pcmBytes = 0;
   for (const n of scheduled) n.stop();
@@ -250,6 +249,7 @@ async function play() {
   // devices (RDP). Playback buffers are still built at 24 kHz — Chrome
   // resamples buffers to the context rate automatically.
   ctx = new AudioContext();
+  ctx.resume().catch(() => {});
   const micA = ctx.createAnalyser(); micA.fftSize = 256;
   const buf = new Uint8Array(128);
   let amp = 0;
