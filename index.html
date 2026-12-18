@@ -294,7 +294,7 @@ async function play() {
 
   current.on("response.created", () => {
     if (session !== current) return;
-    flushPlayback();
+    schedulePcm();
     reply = line("gm"); replyRaw = ""; answerIn = false;
     setState("playing");
   });
