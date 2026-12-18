@@ -205,7 +205,7 @@ async function play() {
     session = await P.connectRealtime({
       apiKey,
       model: MODEL,
-      session: { type: "realtime", instructions: RULES, voice: "cove" },
+      session: { type: "realtime", instructions: RULES },
     });
   } catch (err) {
     setState("", "Play");
