@@ -136,8 +136,8 @@
 
 <div id="banner"></div>
 <div class="score">
-  <div id="roundBox"><b id="round">0</b><small>current round</small></div>
-  <div id="bestBox"><b id="best">0</b><small>words survived</small></div>
+  <div id="roundBox"><b id="round">0</b><small>round</small></div>
+  <div id="bestBox"><b id="best">0</b><small>rounds cleared</small></div>
 </div>
 <div id="words" aria-label="secret word slots"></div>
 <p id="status"></p>
@@ -343,12 +343,23 @@ async function play() {
     if (answerIn) verdict(replyRaw, "");  // player interrupted: judge what was said
     setState("listening", "Live — your turn");
   });
+  let playerText = "";
+  current.on("conversation.item.input_audio_transcription.delta", (e) => {
+    if (session !== current) return;
+    playerText += (e.delta || "");
+    const heard = playerText.toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
+    const chips = $("words").children;
+    heard.forEach((w, i) => { // live captions: the slots fill with the heard words
+      if (chips[i] && chips[i].textContent !== w) chips[i].textContent = w;
+    });
+  });
   current.on("conversation.item.input_audio_transcription.completed", (e) => {
     if (session !== current) return;
+    if (e.transcript) playerText = e.transcript;
     const p = line("you");
-    p.textContent = "you: " + (e.transcript || "");
-    if (answerIn) verdict(replyRaw, e.transcript);  // word-by-word feedback
-    answerIn = true;
+    p.textContent = "you: " + playerText;
+    verdict(replyRaw, playerText); // word-by-word feedback vs the snake's list
+    playerText = "";
   });
   // Playback goes through the audio element as WAV blobs: the
   // MediaStreamAudioDestinationNode graph reports zero outputs on some
