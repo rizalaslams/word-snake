@@ -164,6 +164,13 @@ history.replaceState(null, "", location.pathname + location.search);
 /* ── game state ── */
 let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
 let raf = 0, gameOver = false;
+
+function b64ToI16(b64) {
+  const bin = atob(b64);
+  const out = new Int16Array(bin.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+  return out;
+}
 let reply, replyRaw = "", answerIn = false;
 $("best").textContent = best; // memory games live on bests
 
@@ -226,7 +233,12 @@ async function play() {
   session?.close();                                   // a restart must not inherit
   for (const track of mic?.getTracks() ?? []) track.stop(); // the previous session,
   try { ctx?.close(); } catch (e) {}                  // its mic or its context
+  ctx.resume().catch(() => {});
   cancelAnimationFrame(raf);
+  pcmChunks.length = 0; pcmBytes = 0;
+  for (const n of scheduled) n.stop();
+  scheduled.clear();
+  playAt = 0;
   $("talk").disabled = true;
   $("status").textContent = "Waking the snake…";
   document.getElementById("endcard")?.remove();
@@ -241,8 +253,9 @@ async function play() {
   const micA = ctx.createAnalyser(); micA.fftSize = 256;
   const buf = new Uint8Array(128);
   let amp = 0;
-  let pcmQueue = [];
-  const playQueue = [];
+  const pcmChunks = [];
+  let pcmBytes = 0, playAt = 0;
+  const scheduled = new Set();
   const bars = Array.from(document.querySelectorAll(".wave i"));
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function visual() {
@@ -313,9 +326,10 @@ async function play() {
     }
   });
   current.on("input_audio_buffer.speech_started", () => {
-    pcmQueue = [];
-    playQueue.length = 0;
-    $("speaker").pause();
+    pcmChunks.length = 0; pcmBytes = 0;
+    for (const n of scheduled) n.stop();
+    scheduled.clear();
+    playAt = ctx.currentTime;
     if (answerIn) verdict(replyRaw, "");  // player interrupted: judge what was said
     setState("listening", "Live — your turn");
   });
@@ -335,37 +349,32 @@ async function play() {
     for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
     return out;
   }
-  function flushPlayback() { // chunked: ~1s blobs chained through the audio element
-    if (!pcmQueue.length) return;
-    let total = 0; for (const c of pcmQueue) total += c.length;
+  function schedulePcm() { // ~1s chunks straight into the context destination
+    if (!pcmChunks.length) return;
+    let total = 0; for (const c of pcmChunks) total += c.length;
     const data = new Int16Array(total);
-    let o = 0; for (const c of pcmQueue) { data.set(c, o); o += c.length; }
-    pcmQueue = [];
-    const wav = new DataView(new ArrayBuffer(44 + data.length * 2));
-    const wr = (off, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(off + i, s.charCodeAt(i)); };
-    wr(0, "RIFF"); wav.setUint32(4, 36 + data.length * 2, true); wr(8, "WAVEfmt ");
-    wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
-    wav.setUint32(24, 24000, true); wav.setUint32(28, 48000, true); wav.setUint16(32, 2, true);
-    wav.setUint16(34, 16, true); wr(36, "data"); wav.setUint32(40, data.length * 2, true);
-    playQueue.push(URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" })));
-    playNext();
+    let o = 0; for (const c of pcmChunks) { data.set(c, o); o += c.length; }
+    pcmChunks.length = 0; pcmBytes = 0;
+    const buffer = ctx.createBuffer(1, data.length, 24000);
+    const ch = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) ch[i] = data[i] < 0 ? data[i] / 32768 : data[i] / 32767;
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(ctx.destination); // the context's own output — always has inputs
+    node.onended = () => scheduled.delete(node);
+    scheduled.add(node);
+    playAt = Math.max(playAt, ctx.currentTime);
+    node.start(playAt);
+    playAt += buffer.duration;
   }
-  function playNext() {
-    const el = $("speaker");
-    if (!el.paused && !el.ended) return;
-    const url = playQueue.shift();
-    if (!url) return;
-    el.src = url;
-    el.play().catch(() => {});
-  }
-  $("speaker").addEventListener("ended", playNext);
   current.on("response.output_audio.delta", (e) => {
     if (session !== current) return;
-    pcmQueue.push(b64ToI16(e.delta));
-    let bytes = 0; for (const c of pcmQueue) bytes += c.length * 2;
-    if (bytes >= 48000) flushPlayback(); // ~1s of audio per blob
+    const i16 = b64ToI16(e.delta);
+    pcmChunks.push(i16);
+    pcmBytes += i16.length * 2;
+    if (pcmBytes >= 48000) schedulePcm(); // ~1s of audio per chunk
   });
-  current.on("response.done", flushPlayback);
+  current.on("response.done", schedulePcm);
   current.on("error", (e) => { $("status").textContent = e.error?.message ?? "Error"; });
   current.closed.then(({ reason }) => { if (session === current) stop(reason || "Session closed."); });
 
@@ -409,8 +418,9 @@ function setRound(n) {
 
 function stop(message) {
   cancelAnimationFrame(raf);
-  pcmQueue = [];
-  playQueue.length = 0;
+  pcmChunks.length = 0; pcmBytes = 0;
+  for (const n of scheduled) n.stop();
+  scheduled.clear();
   try { $("speaker").pause(); } catch (e) {}
   document.querySelectorAll(".wave i").forEach((b) => (b.style.height = "6px"));
   $("talk").style.transform = "";
