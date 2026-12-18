@@ -85,16 +85,19 @@
   .score div.pulse b { animation: pop .4s ease; }
   @keyframes pop { 0% { transform: scale(1); } 45% { transform: scale(1.28); } 100% { transform: scale(1); } }
 
-  /* ── snake word chain: secret slots + per-word verdict ── */
-  #words { min-height: 2.4rem; margin: .1rem 0 1rem; display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; justify-content: center; }
-  #words span {
-    background: var(--panel); border: 1px solid var(--line); color: var(--dim);
-    border-radius: 999px; padding: .18rem .7rem; font-size: .95rem; font-weight: 600;
+  /* ── round feedback panel ── */
+  #feedback { min-height: 2.6rem; margin: .1rem 0 1rem; text-align: center; }
+  #feedback .listening { color: var(--dim); }
+  #feedback .listening i {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--acc); margin: 0 3px; animation: dot 1.2s ease-in-out infinite;
   }
-  #words span.ok  { color: var(--acc); border-color: rgba(126,217,87,.55); }
-  #words span.no  { color: var(--bad); border-color: rgba(255,107,94,.5); }
-  #words span::after { content: "•"; color: var(--acc); margin-left: .5rem; opacity: .7; }
-  #words span:last-child::after { content: ""; margin: 0; }
+  #feedback .listening i:nth-child(2) { animation-delay: .2s; }
+  #feedback .listening i:nth-child(3) { animation-delay: .4s; }
+  @keyframes dot { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.2); } }
+  #feedback .word { display: inline-block; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: .18rem .7rem; margin: .15rem .2rem; font-weight: 600; animation: pop .3s ease; }
+  #feedback .word.ok  { color: var(--acc); border-color: rgba(126,217,87,.6); }
+  #feedback .word.no  { color: var(--bad); border-color: rgba(255,107,94,.55); text-decoration: line-through; }
 
   .bar { display: flex; gap: .6rem; flex-wrap: wrap; justify-content: center; margin: .4rem 0 .8rem; }
   button.ghost { font: inherit; padding: .5rem 1rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--dim); cursor: pointer; }
@@ -129,7 +132,7 @@
   <div id="roundBox"><b id="round">0</b><small>round</small></div>
   <div id="bestBox"><b id="best">0</b><small>rounds cleared</small></div>
 </div>
-<div id="words" aria-label="secret word slots"></div>
+<div id="feedback" aria-live="polite"></div>
 <p id="status"></p>
 <div id="log" aria-live="polite"></div>
 
@@ -190,28 +193,18 @@ function setState(s, label) {
 }
 
 /* ── slots + verdict ── */
-function slots(n) {
-  $("words").innerHTML = "";
-  for (let i = 0; i < n; i++) {
-    const s = document.createElement("span");
-    s.textContent = "?";
-    $("words").append(s);
-  }
+function showListening(n) {
+  $("feedback").innerHTML =
+    `<div class="listening">listen — ${n} word${n > 1 ? "s" : ""} ` +
+    "<i></i><i></i><i></i></div>";
 }
-function verdict(gmText, saidText) {
+function showVerdict(gmText, saidText) {
   const m = gmText.match(/after me:?\s*([^.\n]+)/i);
-  if (!m) return;
-  const truth = m[1].toLowerCase().replace(/[.]/g, "").split(/[,\s]+/).filter(Boolean);
+  const truth = m ? m[1].toLowerCase().replace(/[.]/g, "").split(/[,.\s]+/).filter(Boolean) : [];
   const said = (saidText || "").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-  const chips = $("words").children;
-  truth.forEach((w, i) => {
-    const c = chips[i];
-    if (!c) return;
-    setTimeout(() => { // flip, then reveal — one tile at a time
-      c.textContent = w;
-      c.classList.add("flip", said[i] === w ? "ok" : "no");
-    }, 260 + i * 180);
-  });
+  $("feedback").innerHTML = truth
+    .map((w, i) => `<span class="word ${said[i] === w ? "ok" : "no"}">${w}</span>`)
+    .join("");
 }
 
 /* ── sign-in + start ── */
@@ -236,7 +229,7 @@ async function play() {
   $("log").innerHTML = ""; $("log").style.display = "none";
   reply = null; replyRaw = ""; answerIn = false; gameOver = false;
   best = +(localStorage.getItem("ws-best") || 0);
-  $("best").textContent = best; $("round").textContent = 0; $("words").innerHTML = ""; $("banner").textContent = "";
+  $("best").textContent = best; $("round").textContent = 0; $("feedback").innerHTML = ""; $("banner").textContent = "";
   // Device-default context rate: forcing 24 kHz breaks on some remote-audio
   // devices (RDP). Playback buffers are still built at 24 kHz — Chrome
   // resamples buffers to the context rate automatically.
@@ -287,7 +280,7 @@ async function play() {
     // fallback verdict: if the answer was transcribed but the chips are
     // still anonymous, color them by the game master's own verdict text.
     if (answerIn) {
-      const chips = $("words").children;
+      const chips = $("feedback").children;
       const unanswered = Array.from(chips).every((c) => c.textContent === "?");
       if (chips.length && unanswered) {
         const won = !/game over/i.test(replyRaw);
@@ -306,9 +299,9 @@ async function play() {
     const list = replyRaw.match(/after me:?\s*([^.\n]+)/i);
     if (list) {
       const n = list[1].split(/[,.\s]+/).filter(Boolean).length;
-      if (n !== slotCount) {           // the slot count = the words actually spoken
-        slotCount = n;                 // so the verdict can color every word
-        slots(n);
+      if (n !== slotCount) {           // the listen panel: count is public, words are not
+        slotCount = n;
+        showListening(n);
         $("banner").textContent = `Round ${m ? m[1] : "?"}`;
       }
     }
@@ -325,25 +318,20 @@ async function play() {
     for (const n of scheduled) n.stop();
     scheduled.clear();
     playAt = ctx.currentTime;
-    if (answerIn) verdict(replyRaw, "");  // player interrupted: judge what was said
+    if (answerIn) showVerdict(replyRaw, "");  // interrupted: judge what was heard
     setState("listening", "Live — your turn");
   });
   let playerText = "";
   current.on("conversation.item.input_audio_transcription.delta", (e) => {
     if (session !== current) return;
-    playerText += (e.delta || "");
-    const heard = playerText.toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-    const chips = $("words").children;
-    heard.forEach((w, i) => { // live captions: the slots fill with the heard words
-      if (chips[i] && chips[i].textContent !== w) chips[i].textContent = w;
-    });
+    playerText += (e.delta || ""); // live captions of the player's speech
   });
   current.on("conversation.item.input_audio_transcription.completed", (e) => {
     if (session !== current) return;
     if (e.transcript) playerText = e.transcript;
     const p = line("you");
     p.textContent = "you: " + playerText;
-    verdict(replyRaw, playerText); // word-by-word feedback vs the snake's list
+    showVerdict(replyRaw, playerText); // the round's words, colored right/wrong
     playerText = "";
   });
   // Playback goes through the audio element as WAV blobs: the
