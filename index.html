@@ -168,11 +168,11 @@ $("best").textContent = best; // memory games live on bests
    everything after "Repeat after me:" becomes anonymous "?" slots, until
    the game is over — then the snake's exact words may be read back. */
 function scrub(t) {
-  if (/game over/i.test(t)) return t;
-  return t.replace(/(repeat after me:?\s*)([^.\n]*)/gi, (m, head, list) => {
-    const n = list.split(/[,\s]+/).filter(Boolean).length;
-    return head + Array(Math.max(n, 0)).fill("?").join(" ");
-  });
+  // Memory game: the spoken list never appears as text. Round lines become
+  // a plain "Round N — listen!"; praise and the game-over verdict stay.
+  t = t.replace(/round \d+\.?\s*repeat after me:?\s*[^.\n]*/gi,
+      (m) => `Round ${(m.match(/\d+/) || ["?"])[0]} — listen!`);
+  return t;
 }
 function renderReply() {
   if (!reply) return;
