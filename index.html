@@ -163,6 +163,7 @@ history.replaceState(null, "", location.pathname + location.search);
 
 /* ── game state ── */
 let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
+let raf = 0;
 let reply, replyRaw = "", answerIn = false;
 $("best").textContent = best; // memory games live on bests
 
@@ -236,7 +237,7 @@ async function play() {
   const micA = ctx.createAnalyser(); micA.fftSize = 256;
   const outA = ctx.createAnalyser(); outA.fftSize = 256;
   const buf = new Uint8Array(128);
-  let amp = 0, raf = 0;
+  let amp = 0;
   const bars = Array.from(document.querySelectorAll(".wave i"));
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function visual() {
@@ -268,6 +269,7 @@ async function play() {
     return stop(err.message);
   }
   current = session;
+  ctx.resume().catch(() => {});
   setState("listening", "Live — mic on");
   $("status").textContent = "Listening… the snake speaks Round 1 in a moment.";
   $("controls").hidden = false;
@@ -275,10 +277,12 @@ async function play() {
   cancelAnimationFrame(raf); visual();
 
   current.on("response.created", () => {
+    if (session !== current) return;
     reply = line("gm"); replyRaw = ""; answerIn = false;
     setState("playing");
   });
   current.on("response.output_audio_transcript.delta", (e) => {
+    if (session !== current) return;
     replyRaw += e.delta;
     renderReply();
     const m = replyRaw.match(/round (\d+)/i);
@@ -307,12 +311,14 @@ async function play() {
     setState("listening", "Live — your turn");
   });
   current.on("conversation.item.input_audio_transcription.completed", (e) => {
+    if (session !== current) return;
     const p = line("you");
     p.textContent = "you: " + (e.transcript || "");
     if (answerIn) verdict(replyRaw, e.transcript);  // word-by-word feedback
     answerIn = true;
   });
   current.on("response.output_audio.delta", (e) => {
+    if (session !== current) return;
     const samples = P.base64ToPcm16(e.delta);
     const buffer = ctx.createBuffer(1, samples.length, 24000);
     buffer.copyToChannel(samples, 0);
