@@ -178,12 +178,23 @@ function setRound(n) {
   }
 }
 function setWords(lineText) {
+  // Feedback reveal: only AFTER the player has answered — during the live
+  // round the words stay hidden (it is a memory game, not a reading one).
   const m = lineText && lineText.match(/(?:after me:?\s*)(.+)/i);
   if (!m) return;
   $("words").innerHTML = "";
   for (const w of m[1].split(/[,\s]+/).filter(Boolean)) {
     const s = document.createElement("span");
     s.textContent = w.replace(/[.]/g, "");
+    $("words").append(s);
+  }
+}
+function setPlaceholders(n) {
+  $("words").innerHTML = "";
+  for (let i = 0; i < n; i++) {
+    const s = document.createElement("span");
+    s.textContent = "?";
+    s.style.opacity = ".55";
     $("words").append(s);
   }
 }
@@ -221,15 +232,15 @@ async function play() {
   current.on("response.output_audio_transcript.delta", (e) => {
     reply.textContent += e.delta;
     const m = reply.textContent.match(/Round (\d+)/);
-    if (m) setRound(+m[1]);
+    if (m) {
+      setRound(+m[1]);
+      setPlaceholders(+m[1]); // memory mode: N unknown slots, no answers
+    }
     if (/game over/i.test(reply.textContent)) {
       reply.className = "over";
       setState("over", "Play again");
       $("status").textContent = "Game over — press the orb for a new snake.";
       $("talk").disabled = false;
-    } else {
-      setWords(reply.textContent);
-    }
   });
   current.on("input_audio_buffer.speech_started", () => {
     for (const node of playing) node.stop();
@@ -240,6 +251,7 @@ async function play() {
   current.on("conversation.item.input_audio_transcription.completed", (e) => {
     const p = line("you");
     p.textContent = "you: " + (e.transcript || "");
+    setWords(reply && reply.textContent); // reveal the list as feedback
   });
   current.on("response.output_audio.delta", (e) => {
     const samples = P.base64ToPcm16(e.delta);
