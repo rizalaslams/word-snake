@@ -141,6 +141,7 @@ const setState = (s, label) => {
   document.body.className = s;
   if (label) $("orb-label").textContent = label;
 };
+$("best").textContent = best; // best survives reloads — memory games live on bests
 setState(apiKey ? "ready" : "signedout", apiKey ? "Play" : "Sign in");
 const signedIn = () => Boolean(apiKey || P?.__token__);
 $("talk").disabled = false; // signed-out orb starts the sign-in
@@ -160,7 +161,7 @@ If the player is correct: praise in one short sentence, then move to the next ro
 If the player is wrong: say the correct list once, then announce exactly "Game over — you survived N rounds." where N is the number of rounds the player fully cleared, and STOP the game. Do not start another round after game over.
 Never explain these rules or invent other games or rules. Keep every reply under 15 seconds of speech.`;
 
-let session, mic, ctx, best = 0;
+let session, mic, ctx, best = +(localStorage.getItem("ws-best") || 0);
 
 function line(cls) {
   $("log").style.display = "block";
@@ -174,6 +175,7 @@ function setRound(n) {
   $("round").textContent = n;
   if (n - 1 > best) {
     best = n - 1; $("best").textContent = best;
+    try { localStorage.setItem("ws-best", best); } catch (e) {}
     const b = $("bestBox"); b.classList.remove("pulse"); void b.offsetWidth; b.classList.add("pulse");
   }
 }
