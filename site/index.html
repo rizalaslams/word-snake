@@ -111,7 +111,8 @@
   @keyframes settle { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
   /* control row: the inkwell orb + the pen-line waveform */
-  .bench { display: flex; align-items: center; justify-content: center; gap: clamp(1rem, 5vw, 2.4rem); margin: .4rem 0 1rem; }
+  .bench { display: flex; align-items: center; justify-content: center; gap: clamp(1rem, 4vw, 2rem); flex-wrap: wrap; margin: .4rem 0 1rem; }
+  polli-connect { font-size: .78rem; }
   .orb {
     width: 88px; height: 88px; border-radius: 50%; border: 1.5px solid var(--ink);
     background: var(--paper); color: var(--ink); cursor: pointer; font: inherit;
@@ -169,7 +170,8 @@
   </div>
 
   <div class="bench">
-    <button type="button" id="talk" class="orb"><span id="orb-label">Play</span></button>
+    <polli-connect id="connect" budget="1" expiry="1" models="openai/gpt-realtime-2.1" label="Connect Pollinations"></polli-connect>
+    <button type="button" id="talk" class="orb" disabled><span id="orb-label">Play</span></button>
     <svg class="pen" id="pen" viewBox="0 0 220 44" preserveAspectRatio="none" aria-hidden="true">
       <polyline id="trace" points="0,22 220,22"/>
     </svg>
@@ -190,16 +192,13 @@
   </div>
 </div>
 
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
 <script src="./pollinations-sdk.js"></script>
 <script>
 const P = window.Pollinations;
 const MODEL = "openai/gpt-realtime-2.1";
 const $ = (id) => document.getElementById(id);
-const back = new URLSearchParams(location.hash.slice(1));
-const apiKey = back.get("api_key") || sessionStorage.getItem("ws-key") || "";
-if (back.get("api_key")) { try { sessionStorage.setItem("ws-key", apiKey); } catch (e) {} }
-if (back.get("error")) setState("", `SIGN-IN FAILED — ${back.get("error").toUpperCase()}`);
-history.replaceState(null, "", location.pathname + location.search);
+const currentKey = () => $("connect")?.apiKey || null;
 
 let session, mic, ctx, current, raf = 0, gameOver = false, slotCount = -1;
 const pcmChunks = [];
@@ -218,7 +217,7 @@ const STATES = {
 };
 function setState(s, statusText) {
   document.body.className = s;
-  const LABELS = { signedout: "Sign in", ready: "Play", listening: "Live",
+  const LABELS = { signedout: "Play", ready: "Play", listening: "Live",
                    yourturn: "Repeat", playing: "Listen", over: "Play again" };
   $("orb-label").textContent = LABELS[s] ?? $("orb-label").textContent;
   if (STATES[s]) $("state").innerHTML = STATES[s][1]
@@ -256,12 +255,18 @@ function b64ToI16(b64) {
   return out;
 }
 
-const beginAuth = () => {
-  location.href = P.authorizeUrl({ redirectUrl: location.href.split("#")[0], models: [MODEL], budget: 1, expiry: 1 });
-};
-$("talk").disabled = false;
-$("talk").onclick = () => { apiKey ? play() : beginAuth(); };
-setState(apiKey ? "ready" : "signedout");
+// polli-connect owns sign-in: the orb unlocks when its apiKey appears.
+let lastAuth = null;
+function syncAuth() {
+  const has = Boolean(currentKey());
+  if (has === lastAuth) return; // act once per transition, never during a session
+  lastAuth = has;
+  $("talk").disabled = !has;
+  setState(has ? "ready" : "signedout");
+}
+$("talk").disabled = true;
+$("connect").addEventListener("change", syncAuth);
+setInterval(syncAuth, 400); // the element restores its key from sessionStorage silently
 
 addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.repeat && !$("talk").disabled) { e.preventDefault(); $("talk").click(); }
@@ -309,7 +314,7 @@ async function play() {
     source = ctx.createMediaStreamSource(mic);
     source.connect(micA);
     session = await P.connectRealtime({
-      apiKey,
+      apiKey: currentKey(),
       model: MODEL,
       session: { type: "realtime", instructions: RULES },
     });
@@ -427,7 +432,7 @@ function stop(message) {
   for (const track of mic?.getTracks() ?? []) track.stop();
   try { ctx?.close(); } catch (e) {}
   session = mic = ctx = undefined;
-  setState(gameOver ? "over" : apiKey ? "ready" : "signedout");
+  setState(gameOver ? "over" : currentKey() ? "ready" : "signedout");
   if (message && !gameOver) setState("", String(message).toUpperCase());
   $("controls").hidden = true;
   $("stop").disabled = true;
