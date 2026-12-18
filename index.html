@@ -212,8 +212,8 @@ async function play() {
     return stop(err.message);
   }
   current = session;
-  setState("listening", "Listening");
-  $("status").textContent = "The snake opens its mouth…";
+  setState("listening", "Live — mic on");
+  $("status").textContent = "Listening… the snake speaks Round 1 in a moment.";
   $("stop").disabled = false;
   $("controls").hidden = false;
 
@@ -235,7 +235,7 @@ async function play() {
     for (const node of playing) node.stop();
     playing.clear();
     playAt = 0;
-    setState("listening", "Your turn");
+    setState("listening", "Live — your turn");
   });
   current.on("conversation.item.input_audio_transcription.completed", (e) => {
     const p = line("you");
