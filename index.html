@@ -223,6 +223,10 @@ $("talk").onclick = () => { apiKey ? play() : beginAuth(); };
 setState(apiKey ? "ready" : "signedout", apiKey ? "Play" : "Sign in");
 
 async function play() {
+  session?.close();                                   // a restart must not inherit
+  for (const track of mic?.getTracks() ?? []) track.stop(); // the previous session,
+  try { ctx?.close(); } catch (e) {}                  // its mic or its context
+  cancelAnimationFrame(raf);
   $("talk").disabled = true;
   $("status").textContent = "Waking the snake…";
   document.getElementById("endcard")?.remove();
@@ -300,7 +304,7 @@ async function play() {
       card.id = "endcard";
       card.innerHTML = `<div class="card"><h2>GAME OVER</h2><div class="big">${survived}</div><p>words survived</p><button type="button" class="ghost" id="again">Play again</button></div>`;
       document.body.append(card);
-      $("again").onclick = () => { card.remove(); play(); };
+      $("again").onclick = () => { card.remove(); stop("Starting a new game."); play(); };
     }
   });
   current.on("input_audio_buffer.speech_started", () => {
