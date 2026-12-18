@@ -234,11 +234,11 @@ async function play() {
   // devices (RDP). Playback buffers are still built at 24 kHz — Chrome
   // resamples buffers to the context rate automatically.
   ctx = new AudioContext();
+  const micA = ctx.createAnalyser(); micA.fftSize = 256;
   const out = ctx.createMediaStreamDestination();
   $("speaker").srcObject = out.stream;
-  const playing = new Set();
+  let pcmQueue = [], audioUrl = null;
   const micA = ctx.createAnalyser(); micA.fftSize = 256;
-  const outA = ctx.createAnalyser(); outA.fftSize = 256;
   const buf = new Uint8Array(128);
   let amp = 0;
   const bars = Array.from(document.querySelectorAll(".wave i"));
@@ -281,6 +281,7 @@ async function play() {
 
   current.on("response.created", () => {
     if (session !== current) return;
+    flushPlayback();
     reply = line("gm"); replyRaw = ""; answerIn = false;
     setState("playing");
   });
@@ -307,9 +308,8 @@ async function play() {
     }
   });
   current.on("input_audio_buffer.speech_started", () => {
-    for (const node of playing) node.stop();
-    playing.clear();
-    playAt = 0;
+    pcmQueue = [];
+    $("speaker").pause();
     if (answerIn) verdict(replyRaw, "");  // player interrupted: judge what was said
     setState("listening", "Live — your turn");
   });
@@ -320,21 +320,39 @@ async function play() {
     if (answerIn) verdict(replyRaw, e.transcript);  // word-by-word feedback
     answerIn = true;
   });
+  // Playback goes through the audio element as WAV blobs: the
+  // MediaStreamAudioDestinationNode graph reports zero outputs on some
+  // remote-audio devices (RDP), so the element's plain media path is used.
+  function b64ToI16(b64) {
+    const bin = atob(b64);
+    const out = new Int16Array(bin.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+    return out;
+  }
+  function flushPlayback() {
+    if (!pcmQueue.length) return;
+    let total = 0; for (const c of pcmQueue) total += c.length;
+    const data = new Int16Array(total);
+    let o = 0; for (const c of pcmQueue) { data.set(c, o); o += c.length; }
+    pcmQueue = [];
+    const wav = new DataView(new ArrayBuffer(44 + data.length * 2));
+    const wr = (off, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(off + i, s.charCodeAt(i)); };
+    wr(0, "RIFF"); wav.setUint32(4, 36 + data.length * 2, true); wr(8, "WAVEfmt ");
+    wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+    wav.setUint32(24, 24000, true); wav.setUint32(28, 48000, true); wav.setUint16(32, 2, true);
+    wav.setUint16(34, 16, true); wr(36, "data"); wav.setUint32(40, data.length * 2, true);
+    new Uint8Array(wav.buffer, 44).set(new Uint8Array(data.buffer, data.byteOffset, data.length * 2));
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" }));
+    const el = $("speaker");
+    el.src = audioUrl;
+    el.play().catch(() => {});
+  }
   current.on("response.output_audio.delta", (e) => {
     if (session !== current) return;
-    const samples = P.base64ToPcm16(e.delta);
-    const buffer = ctx.createBuffer(1, samples.length, 24000);
-    buffer.copyToChannel(samples, 0);
-    const node = ctx.createBufferSource();
-    node.buffer = buffer;
-    node.connect(out);
-    if (!out.__wired) { out.connect(outA); out.__wired = true; }
-    node.onended = () => playing.delete(node);
-    playing.add(node);
-    playAt = Math.max(playAt, ctx.currentTime);
-    node.start(playAt);
-    playAt += buffer.duration;
+    pcmQueue.push(b64ToI16(e.delta));
   });
+  current.on("response.done", flushPlayback);
   current.on("error", (e) => { $("status").textContent = e.error?.message ?? "Error"; });
   current.closed.then(({ reason }) => { if (session === current) stop(reason || "Session closed."); });
 
@@ -378,6 +396,8 @@ function setRound(n) {
 
 function stop(message) {
   cancelAnimationFrame(raf);
+  pcmQueue = [];
+  try { $("speaker").pause(); } catch (e) {}
   document.querySelectorAll(".wave i").forEach((b) => (b.style.height = "6px"));
   $("talk").style.transform = "";
   session?.close();
