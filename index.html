@@ -152,7 +152,7 @@ history.replaceState(null, "", location.pathname + location.search);
 
 /* ── game state ── */
 let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
-let raf = 0, gameOver = false, slotRound = 0;
+let raf = 0, gameOver = false, slotCount = -1;
 
 function b64ToI16(b64) {
   const bin = atob(b64);
@@ -301,11 +301,15 @@ async function play() {
     replyRaw += e.delta;
     renderReply();
     const m = replyRaw.match(/round (\d+)/i);
-    if (m && +m[1] !== slotRound) {    // re-render only when the round changes,
-      slotRound = +m[1];               // so the verdict colors survive the judgment
-      setRound(slotRound);
-      slots(slotRound);
-      $("banner").textContent = `Round ${slotRound}`;
+    if (m) setRound(+m[1]);
+    const list = replyRaw.match(/after me:?\s*([^.\n]+)/i);
+    if (list) {
+      const n = list[1].split(/[,.\s]+/).filter(Boolean).length;
+      if (n !== slotCount) {           // the slot count = the words actually spoken
+        slotCount = n;                 // so the verdict can color every word
+        slots(n);
+        $("banner").textContent = `Round ${m ? m[1] : "?"}`;
+      }
     }
     if (/game over/i.test(replyRaw)) {
       if (!gameOver) { // the deltas keep streaming after the phrase — flip the state once
