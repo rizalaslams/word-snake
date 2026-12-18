@@ -264,6 +264,7 @@ function syncAuth() {
   setState(has ? "ready" : "signedout");
 }
 $("talk").disabled = true;
+$("talk").onclick = () => { if (currentKey()) play(); }; // signed-out: the Connect button owns auth
 $("connect").addEventListener("change", syncAuth);
 setInterval(syncAuth, 400); // the element restores its key from sessionStorage silently
 
