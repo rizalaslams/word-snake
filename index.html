@@ -156,7 +156,8 @@ const P = window.Pollinations;
 const MODEL = "openai/gpt-realtime-2.1";
 const $ = (id) => document.getElementById(id);
 const back = new URLSearchParams(location.hash.slice(1));
-const apiKey = back.get("api_key");
+const apiKey = back.get("api_key") || sessionStorage.getItem("ws-key") || "";
+if (back.get("api_key")) { try { sessionStorage.setItem("ws-key", apiKey); } catch (e) {} }
 if (back.get("error")) $("status").textContent = `Sign-in failed: ${back.get("error")}`;
 history.replaceState(null, "", location.pathname + location.search);
 
@@ -218,6 +219,7 @@ const beginAuth = () => {
 };
 $("talk").disabled = false; // signed-out orb starts the sign-in; signed-in orb plays
 $("talk").onclick = () => { apiKey ? play() : beginAuth(); };
+setState(apiKey ? "ready" : "signedout", apiKey ? "Play" : "Sign in");
 
 async function play() {
   $("talk").disabled = true;
