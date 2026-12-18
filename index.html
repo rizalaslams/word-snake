@@ -154,6 +154,9 @@ history.replaceState(null, "", location.pathname + location.search);
 /* ── game state ── */
 let session, mic, ctx, current, best = +(localStorage.getItem("ws-best") || 0);
 let raf = 0, gameOver = false, slotCount = -1;
+const pcmChunks = [];
+let pcmBytes = 0, playAt = 0;
+const scheduled = new Set();
 
 function b64ToI16(b64) {
   const bin = atob(b64);
@@ -220,9 +223,6 @@ $("talk").onclick = () => { apiKey ? play() : beginAuth(); };
 setState(apiKey ? "ready" : "signedout", apiKey ? "Play" : "Sign in");
 
 async function play() {
-  const pcmChunks = [];
-  let pcmBytes = 0, playAt = 0;
-  const scheduled = new Set();
   session?.close();                                   // a restart must not inherit
   for (const track of mic?.getTracks() ?? []) track.stop(); // the previous session,
   try { ctx?.close(); } catch (e) {}                  // its mic or its context
