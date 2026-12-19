@@ -244,6 +244,8 @@ function showVerdict(gmText, saidText) {
   const said = (saidText || "").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
   // display law: the spoken list stays audio-only — the stage shows the
   // player's own transcription and the verdict, never the snake's list
+  // display law: the spoken list stays audio-only — the stage shows the
+  // player's own transcription and the verdict, never the snake's list
   $("stage").innerHTML = heardLine + (truth.length
     ? `<div>` + truth.map((w, i) => `<span class="word ${said[i] === w ? "ok" : "no"}" style="animation-delay:${i * 90}ms">${w}</span>`).join("") + `</div>`
     : "");
@@ -336,6 +338,8 @@ async function play() {
 
   // every handler below guards on session identity: deltas from a closed
   // session must never touch the fresh context
+  // every handler guards on session identity: deltas from a closed session
+  // must never touch the fresh context
   current.on("response.created", () => {
     if (session !== current) return;
     schedulePcm();
@@ -403,6 +407,10 @@ async function play() {
 }
 
 let gmRaw = "", answerSeen = false;
+// wire format is PCM16 @ 24 kHz in both directions; playback goes straight
+// into the context destination — a MediaStreamAudioDestinationNode reports
+// zero outputs on remote-audio devices and element.play() from a websocket
+// callback is blocked by the autoplay policy. Both failed here for real.
 function schedulePcm() {
   if (!pcmChunks.length) return;
   let total = 0; for (const c of pcmChunks) total += c.length;
