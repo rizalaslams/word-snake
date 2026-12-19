@@ -286,6 +286,7 @@ async function play() {
   scheduled.clear();
   playAt = 0;
   gameOver = false; slotCount = -1;
+  gmRaw = ""; answerSeen = false; // a fresh snake must not inherit the last game's transcript
   $("talk").disabled = true;
   $("glyph").textContent = "…";
   $("round").textContent = 0;
