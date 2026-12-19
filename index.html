@@ -237,18 +237,29 @@ function showListening(n) {
   $("stage").innerHTML =
     `<div class="listen">LISTEN — ${n} WORD${n > 1 ? "S" : ""} <i></i><i></i><i></i></div>`;
 }
-function showVerdict(gmText, saidText) {
-  const heardLine = `<div class="heard">HEARD: ${(saidText || "").trim() || "— (MIC?)"}</div>`;
-  const m = gmText.match(/after me:?\s*([^\n.]+)/i);
-  const truth = m ? m[1].toLowerCase().replace(/[.]/g, "").split(/[,\s]+/).filter(Boolean) : [];
-  const said = (saidText || "").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-  // display law: the spoken list stays audio-only — the stage shows the
-  // player's own transcription and the verdict, never the snake's list
-  // display law: the spoken list stays audio-only — the stage shows the
-  // player's own transcription and the verdict, never the snake's list
-  $("stage").innerHTML = heardLine + (truth.length
-    ? `<div>` + truth.map((w, i) => `<span class="word ${said[i] === w ? "ok" : "no"}" style="animation-delay:${i * 90}ms">${w}</span>`).join("") + `</div>`
-    : "");
+// The verdict is driven by the snake's reply text (realtime input
+// transcription is not supported on the wire): praise clears the round
+// green, a failure or game over strikes the missed list red.
+function judge(replyText) {
+  const prompt = replyText.match(/after me:?\s*([^\n.]+)/i);
+  if (prompt) {
+    const n = Number((replyText.match(/round (\d+)/i) || [])[1] || slotCount + 1);
+    roundWords[n] = prompt[1].toLowerCase().replace(/[.]/g, "").split(/[,.\s]+/).filter(Boolean);
+  }
+  const failed = replyText.match(/you survived (\d+) rounds?/i);
+  if (/game over/i.test(replyText) || /missed|didn'?t hear/i.test(replyText)) {
+    const at = failed ? Number(failed[1]) + 1 : slotCount;
+    if (roundWords[at]) showVerdictWords(roundWords[at], false);
+  } else if (/got it|spot on|correct|nice|perfect|well done|great/i.test(replyText)) {
+    const cleared = Number((replyText.match(/round (\d+)/i) || [])[1] || 0) - 1;
+    if (roundWords[cleared]) showVerdictWords(roundWords[cleared], true);
+  }
+}
+function showVerdictWords(words, won) {
+  // display law: the list stays audio-only until the snake has judged the round
+  $("stage").innerHTML =
+    `<div class="heard">${won ? "CLEARED" : "THE SNAKE SAID"}</div>` +
+    `<div>` + words.map((w, i) => `<span class="word ${won ? "ok" : "no"}" style="animation-delay:${i * 90}ms">${w}</span>`).join("") + `</div>`;
 }
 
 function b64ToI16(b64) {
@@ -264,8 +275,9 @@ function syncAuth() {
   const has = Boolean(currentKey());
   if (has === lastAuth) return; // act once per transition, never during a session
   lastAuth = has;
-  $("talk").disabled = !has;
-  setState(has ? "ready" : "signedout");
+  $("talk").disabled = !has || session !== undefined;
+  if (has && !session) play(); // the snake starts the moment the player connects
+  else setState(has ? "ready" : "signedout");
 }
 $("talk").disabled = true;
 $("talk").onclick = () => { if (currentKey()) play(); }; // signed-out: the Connect button owns auth
@@ -286,7 +298,8 @@ async function play() {
   scheduled.clear();
   playAt = 0;
   gameOver = false; slotCount = -1;
-  gmRaw = ""; answerSeen = false; // a fresh snake must not inherit the last game's transcript
+  gmRaw = "";
+  for (const k in roundWords) delete roundWords[k]; // a fresh snake forgets the last game's lists
   $("talk").disabled = true;
   $("glyph").textContent = "…";
   $("round").textContent = 0;
@@ -374,15 +387,9 @@ async function play() {
     for (const n of scheduled) n.stop();
     scheduled.clear();
     playAt = ctx.currentTime;
-    if (answerSeen) showVerdict(gmRaw, "");
     setState("yourturn");
   });
-  current.on("conversation.item.input_audio_transcription.completed", (e) => {
-    if (session !== current) return;
-    const said = e.transcript || "";
-    if (said) showVerdict(gmRaw, said);
-    answerSeen = true;
-  });
+
   current.on("response.output_audio.delta", (e) => {
     if (session !== current) return;
     const i16 = b64ToI16(e.delta);
@@ -390,7 +397,12 @@ async function play() {
     pcmBytes += i16.length * 2;
     if (pcmBytes >= 48000) schedulePcm();
   });
-  current.on("response.done", schedulePcm);
+  current.on("response.done", () => {
+    if (session !== current) return;
+    schedulePcm();
+    judge(gmRaw); // the reply carries the verdict: praise or the missed list
+    gmRaw = "";   // per-response buffer: nothing carries across turns
+  });
   current.on("error", (e) => { setState("", `ERROR — ${(e.error?.message ?? "UNKNOWN").toUpperCase()}`); });
   current.closed.then(({ reason }) => { if (session === current) stop(reason || "SESSION CLOSED"); });
 
@@ -407,7 +419,8 @@ async function play() {
   tap.connect(ctx.destination);
 }
 
-let gmRaw = "", answerSeen = false;
+let gmRaw = "";
+const roundWords = {};
 // wire format is PCM16 @ 24 kHz in both directions; playback goes straight
 // into the context destination — a MediaStreamAudioDestinationNode reports
 // zero outputs on remote-audio devices and element.play() from a websocket
@@ -433,7 +446,7 @@ function schedulePcm() {
 
 const RULES = `You are the game master of Word Snake, a voice memory game.
 PLAY: every round you speak "Round N. Repeat after me:" then speak a list of N common single English words, clearly and a little playfully.
-Round 1 has exactly 3 words. Each new round keeps every earlier word in the same order and adds exactly one new common word to the end.
+Round 1 has exactly 3 words - never 2, never 4. Each new round keeps every earlier word in the same order and adds exactly one new common word to the end, so round N speaks exactly N+2 words.
 After the player repeats the list, judge leniently: the words and their order must match; ignore small pronunciation slips.
 If the player is correct: praise in one short sentence, then move to the next round.
 If the player is wrong: say the correct list once, then announce exactly "Game over — you survived N rounds." where N is the number of rounds the player fully cleared, and STOP the game. Do not start another round after game over.
